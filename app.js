@@ -252,3 +252,22 @@ render();
 loadCatalog();
 setInterval(() => { if (!document.hidden && catalog && !loading) loadSchedule(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && catalog) loadSchedule(); });
+
+// Presentation controls; the schedule and group caches remain compatible.
+get('today').onclick = () => {
+    selected = Date.parse(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' }));
+    fullWeek = false;
+    render();
+};
+function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    get('theme').setAttribute('aria-label', theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему');
+    document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#131b36' : '#c4d2ec';
+}
+const savedTheme = readStored('ruc-glass-theme');
+applyTheme(savedTheme === 'dark' ? 'dark' : 'light');
+get('theme').onclick = () => {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(theme);
+    storeValue('ruc-glass-theme', theme);
+};
