@@ -20,11 +20,11 @@ let requestVersion = 0;
 let storageAvailable = true;
 
 function readStored(key) {
-    try { return JSON.parse(localStorage.getItem(key)); }
+    try { if (key.startsWith('ruc-schedule-') || key === CATALOG_KEY) return null; return JSON.parse(localStorage.getItem(key)); }
     catch { return null; }
 }
 function storeValue(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    try { if (key.startsWith('ruc-schedule-') || key === CATALOG_KEY) return true; localStorage.setItem(key, JSON.stringify(value)); return true; }
     catch { return false; }
 }
 function element(tag, text, className) {
@@ -166,7 +166,7 @@ async function loadSchedule() {
     render();
     const timer = setTimeout(() => requestController.abort(), 20000);
     try {
-        const response = await fetch('./data/years/' + yearId + '.json', { cache: 'no-store', signal: requestController.signal });
+        const response = await fetch('/api/data/years/' + yearId + '.json', { cache: 'no-store', signal: requestController.signal });
         if (!response.ok) throw new Error('Schedule download failed');
         const bundle = await response.json();
         const data = bundle.groups?.[requestedGroup];
@@ -200,7 +200,7 @@ async function loadCatalog() {
     const catalogController = new AbortController();
     const timer = setTimeout(() => catalogController.abort(), 20000);
     try {
-        const response = await fetch('./data/groups.json', { cache: 'no-store', signal: catalogController.signal });
+        const response = await fetch('/api/data/groups.json', { cache: 'no-store', signal: catalogController.signal });
         if (!response.ok) throw new Error('Catalog unavailable');
         const data = await response.json();
         if (!isCatalog(data)) throw new Error('Invalid catalog');
