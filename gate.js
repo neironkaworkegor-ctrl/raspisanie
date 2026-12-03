@@ -32,15 +32,17 @@
     }
     return response;
   };
-  async function check() {
+  async function check(manual = false) {
     if (checking) return;
     if (!tg?.initData) { hide('Открой расписание через кнопку мини-приложения в боте Telegram.'); return; }
     checking = true;
     checkButton.disabled = true;
+    checkButton.textContent = 'Проверяем…';
+    if (manual) status.textContent = 'Проверяем подписку в Telegram…';
     try {
       const response = await authFetch('/api/access');
       if (!response.ok) {
-        hide(response.status === 403 ? 'Подпишись на канал и проверь подписку ещё раз.' :
+        hide(response.status === 403 ? (manual ? 'Telegram пока не подтвердил подписку на @hermespunk. Открой канал, нажми «Подписаться», затем вернись сюда.' : 'Для просмотра расписания подпишись на @hermespunk.') :
           response.status === 401 ? 'Сессия истекла. Закрой и заново открой мини-приложение.' : 'Проверка временно недоступна. Попробуй ещё раз.');
         return;
       }
@@ -54,13 +56,9 @@
         document.body.append(script);
       }
     } catch { hide('Нет связи с сервером. Проверь интернет и повтори.'); }
-    finally { checking = false; checkButton.disabled = false; }
+    finally { checking = false; checkButton.disabled = false; checkButton.textContent = 'Проверить подписку'; }
   }
-  document.getElementById('subscribe-channel').onclick = () => {
-    if (tg) tg.openTelegramLink('https://t.me/hermespunk');
-    else window.open('https://t.me/hermespunk', '_blank', 'noopener');
-  };
-  checkButton.onclick = check;
+  checkButton.onclick = () => check(true);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) hide('Проверяем подписку…');
     else check();
