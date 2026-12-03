@@ -1,8 +1,24 @@
 'use strict';
 (() => {
-  const tg = window.Telegram?.WebApp;
-  tg?.ready();
-  tg?.expand();
+  const telegram = () => window.Telegram?.WebApp;
+  const launchHash = location.hash.slice(1);
+  const launchParams = new URLSearchParams(launchHash.includes('?') ?
+    launchHash.slice(launchHash.indexOf('?') + 1) : launchHash);
+  // Telegram puts signed data in the launch fragment. The server still verifies
+  // its signature and the user's channel membership on every protected request.
+  const initData = () => telegram()?.initData || launchParams.get('tgWebAppData') || '';
+  function signalReady() {
+    try {
+      const tg = telegram();
+      if (tg) { tg.ready(); tg.expand(); return; }
+      // Telegram Desktop can show the page even if the SDK CDN is unavailable.
+      if (window.TelegramWebviewProxy?.postEvent) {
+        window.TelegramWebviewProxy.postEvent('web_app_ready', JSON.stringify(''));
+      } else if (typeof window.external?.notify === 'function') {
+        window.external.notify(JSON.stringify({ eventType: 'web_app_ready', eventData: '' }));
+      }
+    } catch { /* The subscription screen remains usable if the host bridge fails. */ }
+  }
   const main = document.querySelector('main');
   const gate = document.getElementById('access-gate');
   const status = document.getElementById('access-status');
@@ -18,7 +34,7 @@
   };
   async function authFetch(url, options = {}) {
     const headers = new Headers(options.headers);
-    headers.set('X-Telegram-Init-Data', tg?.initData || '');
+    headers.set('X-Telegram-Init-Data', initData());
     return originalFetch(url, { ...options, headers, cache: 'no-store' });
   }
   // The app may fetch only protected schedule data on this server.
@@ -34,7 +50,7 @@
   };
   async function check(manual = false) {
     if (checking) return;
-    if (!tg?.initData) { hide('Открой расписание через кнопку мини-приложения в боте Telegram.'); return; }
+    if (!initData()) { hide('Открой расписание через кнопку мини-приложения в боте Telegram.'); return; }
     checking = true;
     checkButton.disabled = true;
     checkButton.textContent = 'Проверяем…';
@@ -63,6 +79,11 @@
     if (document.hidden) hide('Проверяем подписку…');
     else check();
   });
+  document.getElementById('telegram-sdk')?.addEventListener('load', () => {
+    signalReady();
+    if (!loaded) check();
+  });
+  signalReady();
   setInterval(check, 60000);
   check();
 })();

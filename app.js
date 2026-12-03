@@ -271,3 +271,162 @@ get('theme').onclick = () => {
     applyTheme(theme);
     storeValue('ruc-glass-theme', theme);
 };
+
+// Separate teacher view. Group selection and day navigation remain independent.
+(() => {
+    const key = 'ruc-selected-teacher-v1';
+    const find = value => value.toLocaleLowerCase('ru-RU').replaceAll('ё', 'е').trim();
+    const moscowToday = () => Date.parse(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' }));
+    const monday = day => day - ((new Date(day).getUTCDay() + 6) % 7) * DAY_MS;
+    const minWeek = Date.UTC(2000, 0, 3);
+    const maxWeek = Date.UTC(2099, 11, 28);
+    let week = monday(moscowToday());
+    let people = null;
+    const savedTeacher = readStored(key);
+    let active = typeof savedTeacher === 'string' ? savedTeacher : '';
+    let catalogRequest = null, weekRequest = null;
+    let open = false, renderedWeek = null, lastUpdated = 0;
+    const choice = get('teacher-choice'), search = get('teacher-search'), status = get('teacher-picker-status');
+    const body = get('teacher-schedule'), update = get('teacher-updated');
+    const from = get('teacher-back'), to = get('teacher-next'), reload = get('teacher-refresh');
+    function dates() {
+        get('teacher-week').textContent = [week, week + 6 * DAY_MS].map(day =>
+            format(day, { day: '2-digit', month: '2-digit', year: 'numeric' })).join(' – ');
+        from.disabled = !active || week <= minWeek;
+        to.disabled = !active || week >= maxWeek;
+    }
+    function options() {
+        const query = find(search.value);
+        const shown = people.filter(person => find(person.name).includes(query));
+        const activePerson = people.find(person => person.id === active);
+        const visible = activePerson && !shown.includes(activePerson) ? [activePerson, ...shown] : shown;
+        const prompt = element('option', shown.length ? 'Выбери преподавателя' : 'Ничего не найдено');
+        prompt.value = '';
+        choice.replaceChildren(prompt, ...visible.map(person => {
+            const option = element('option', person.name);
+            option.value = person.id;
+            return option;
+        }));
+        choice.value = active;
+        choice.disabled = visible.length === 0;
+        status.textContent = query && !shown.length ? 'Нет совпадений по этой фамилии.' : '';
+    }
+    async function getJSON(path, signal) {
+        const response = await fetch('/api/data/' + path, { signal });
+        if (!response.ok) throw new Error('РУК недоступен');
+        return response.json();
+    }
+    function message(text) {
+        body.replaceChildren(element('p', text));
+    }
+    function draw(data) {
+        body.replaceChildren();
+        const tz = { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' };
+        update.textContent = 'Проверено ' + new Date(data.checkedAt).toLocaleString('ru-RU', tz) + ' МСК';
+        let hasLessons = false;
+        for (const [day, lessons] of Object.entries(data.days)) {
+            if (!lessons.length) continue;
+            hasLessons = true;
+            body.append(element('h2', format(Date.parse(day), { weekday: 'long', day: 'numeric', month: 'long' })));
+            const merged = new Map();
+            for (const row of lessons) {
+                const session = JSON.stringify([row.number, row.unit, row.start, row.end, row.subject, row.room, row.type]);
+                const existing = merged.get(session);
+                const label = [row.group, row.subgroup ? 'подгруппа ' + row.subgroup : ''].filter(Boolean).join(', ');
+                if (!existing) merged.set(session, { ...row, labels: new Set(label ? [label] : []) });
+                else if (label) existing.labels.add(label);
+            }
+            for (const row of merged.values()) body.append(lesson({ ...row, subgroup: '',
+                room: row.room || 'Аудитория не указана', teacher: [...row.labels].join(' · ') || 'Группа не указана' }));
+        }
+        if (!hasLessons) message('На эту неделю на сайте РУК занятий нет.');
+    }
+    async function loadWeek(force = false) {
+        weekRequest?.abort();
+        weekRequest = null;
+        const person = people?.find(item => item.id === active);
+        get('teacher-title').textContent = person?.name || 'Выбери преподавателя';
+        dates();
+        if (!person) {
+            reload.disabled = !people || !!catalogRequest;
+            update.textContent = '';
+            message('Выбери преподавателя, чтобы открыть его расписание.');
+            return;
+        }
+        const target = iso(week);
+        const previous = renderedWeek?.teacherId === person.id && renderedWeek?.week === target ? renderedWeek : null;
+        if (!previous) { message('Загружаем расписание…'); update.textContent = ''; }
+        const request = new AbortController();
+        weekRequest = request;
+        reload.disabled = true;
+        const timeout = setTimeout(() => request.abort(), 15000);
+        try {
+            const data = await getJSON('teachers/' + person.id + '/' + target + (force ? '?refresh=1' : ''), request.signal);
+            if (weekRequest !== request) return;
+            if (data.teacherId !== person.id || data.week !== target || !data.days ||
+                !Number.isFinite(Date.parse(data.checkedAt))) throw new Error('Неверные данные РУК');
+            draw(data);
+            renderedWeek = data;
+            lastUpdated = Date.now();
+        } catch {
+            if (weekRequest !== request) return;
+            if (previous) update.textContent = 'Не удалось обновить. Показаны предыдущие данные.';
+            else message('Не удалось загрузить расписание. Нажми «Обновить».');
+        } finally {
+            clearTimeout(timeout);
+            if (weekRequest === request) { weekRequest = null; reload.disabled = false; }
+        }
+    }
+    async function loadPeople() {
+        if (catalogRequest) return;
+        const request = new AbortController();
+        catalogRequest = request;
+        reload.disabled = true;
+        status.textContent = 'Загружаем список…';
+        const timeout = setTimeout(() => request.abort(), 15000);
+        try {
+            const data = await getJSON('teachers', request.signal);
+            if (!Array.isArray(data.teachers) || !data.teachers.length) throw new Error('Список пуст');
+            people = data.teachers;
+            if (!people.some(person => person.id === active)) active = '';
+            options();
+            catalogRequest = null;
+            if (open) loadWeek();
+        } catch {
+            status.textContent = 'Не удалось загрузить список. Нажми «Обновить».';
+            reload.disabled = false;
+        } finally { clearTimeout(timeout); catalogRequest = null; }
+    }
+    function switchView(show) {
+        if (open === show) return;
+        open = show;
+        get('students-view').hidden = show;
+        get('students-footer').hidden = show;
+        get('teachers-view').hidden = !show;
+        get('show-students').setAttribute('aria-pressed', String(!show));
+        get('show-teachers').setAttribute('aria-pressed', String(show));
+        if (show) {
+            if (!people) loadPeople();
+            else loadWeek();
+        } else {
+            weekRequest?.abort();
+            weekRequest = null;
+        }
+    }
+    get('show-students').onclick = () => switchView(false);
+    get('show-teachers').onclick = () => switchView(true);
+    search.oninput = () => people && options();
+    choice.onchange = () => {
+        active = choice.value;
+        storeValue(key, active);
+        loadWeek();
+    };
+    from.onclick = () => { week -= 7 * DAY_MS; loadWeek(); };
+    to.onclick = () => { week += 7 * DAY_MS; loadWeek(); };
+    get('teacher-now').onclick = () => { week = monday(moscowToday()); loadWeek(); };
+    reload.onclick = () => people ? loadWeek(true) : loadPeople();
+    setInterval(() => {
+        if (open && active && !document.hidden && !weekRequest && Date.now() - lastUpdated >= 120000) loadWeek();
+    }, 120000);
+    dates();
+})();
